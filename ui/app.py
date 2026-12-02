@@ -9,18 +9,19 @@ import streamlit as st
 
 from src.agent.agent import chat_turn
 from src.auth.login import request_otp, verify_otp
-from src.setup import ensure_ready                # <--- 1. ADD THIS IMPORT
+from src.setup import ensure_ready
 from src.tools.account import get_account
 from src.tools.work_orders import get_work_orders
+from src.voice import transcribe_audio            # <--- VOICE EDIT 1: new import
 
 
-@st.cache_resource                               # <--- 2. ADD THESE 5 LINES
+@st.cache_resource
 def init_backend():
     """Build SQLite DB and Chroma search index once when the server boots."""
     return ensure_ready()
 
 
-init_backend()                                   # <--- 3. ADD THIS LINE
+init_backend()
 
 st.set_page_config(page_title="Dualsky Customer Support", page_icon="📡", layout="wide")
 
@@ -71,6 +72,36 @@ def apply_dualsky_theme():
         /* Sidebar styling */
         section[data-testid="stSidebar"] {
             border-right: 1px solid #CBE3DD;
+        }
+
+        /* Main page background uses the 4th palette color */
+        .stApp,
+        div[data-testid="stAppViewContainer"],
+        section.main {
+            background-color: #68B2B0;
+        }
+        header[data-testid="stHeader"] {
+            background-color: transparent;
+        }
+
+        /* Bottom area around the chat input: remove the white strip */
+        div[data-testid="stBottom"],
+        div[data-testid="stBottom"] > div,
+        div[data-testid="stBottomBlockContainer"] {
+            background-color: #68B2B0;
+        }
+
+        /* Chat input box: white with a teal border so it stands out */
+        div[data-testid="stChatInput"] {
+            background-color: #FFFFFF;
+            border: 1px solid #0E7C6B;
+            border-radius: 12px;
+        }
+
+        /* Chat bubbles stay white */
+        div[data-testid="stChatMessage"] {
+            background-color: #FFFFFF;
+            border-radius: 12px;
         }
 
         /* Status badges and pack pills */
@@ -150,6 +181,7 @@ def start_state():
         "history": [],           # what the AI remembers
         "chat": [],              # what we show on the screen
         "queued_prompt": None,   # stores a clicked quick-action question
+        "last_audio_id": None,   # <--- VOICE EDIT 2: prevents re-sending the same voice note
     }
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -286,20 +318,46 @@ def chat_page():
         with st.chat_message(item["role"], avatar=avatar):
             st.write(item["content"])
 
-    # Quick-action prompt chips above the input box
-    st.caption("Quick questions:")
-    chip_cols = st.columns(len(QUICK_PROMPTS))
-    for idx, (label, full_question) in enumerate(QUICK_PROMPTS):
-        if chip_cols[idx].button(label, key=f"chip_{idx}", use_container_width=True):
-            st.session_state.queued_prompt = full_question
+    # Quick-action prompt chips shown only before the first message is sent
+    if not st.session_state.chat:
+        st.caption("Quick questions:")
+        chip_cols = st.columns(len(QUICK_PROMPTS))
+        for idx, (label, full_question) in enumerate(QUICK_PROMPTS):
+            if chip_cols[idx].button(label, key=f"chip_{idx}", use_container_width=True):
+                st.session_state.queued_prompt = full_question
+                st.rerun()
+
+    # <--- VOICE EDIT 3: single WhatsApp-style chat bar with built-in mic icon
+    chat_submission = st.chat_input(
+        "Type your message or tap the mic...",
+        accept_audio=True,
+    )
+
+    if chat_submission:
+        # Case 1: User recorded a voice message using the mic icon
+        if getattr(chat_submission, "audio", None) is not None:
+            audio_bytes = chat_submission.audio.getvalue()
+            audio_id = hash(audio_bytes)
+            if audio_id != st.session_state.last_audio_id:
+                st.session_state.last_audio_id = audio_id
+                with st.spinner("Transcribing your voice..."):
+                    voice_result = transcribe_audio(audio_bytes)
+                if voice_result["ok"]:
+                    st.session_state.queued_prompt = voice_result["text"]
+                    st.rerun()
+                else:
+                    st.warning(voice_result["error"])
+
+        # Case 2: User typed a text message
+        elif getattr(chat_submission, "text", None):
+            st.session_state.queued_prompt = chat_submission.text
             st.rerun()
 
-    # Handle either a clicked chip or typed text input
-    typed_prompt = st.chat_input("Type your message...")
-    active_prompt = st.session_state.queued_prompt or typed_prompt
-    if active_prompt:
+    # Process either a clicked quick chip, transcribed voice note, or typed text
+    if st.session_state.queued_prompt:
+        clean_prompt = st.session_state.queued_prompt
         st.session_state.queued_prompt = None
-        send_user_message(subscriber_id, active_prompt)
+        send_user_message(subscriber_id, clean_prompt)
         st.rerun()
 
 

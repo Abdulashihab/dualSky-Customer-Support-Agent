@@ -12,8 +12,8 @@ How to work:
 8. Never ask for a subscriber ID. The customer is already logged in.
 9. Never promise discounts or waive charges. You cannot decide that.
 10. If the customer is upset, asks for a manager, or the problem is outside the documents, use request_callback with the matching reason.
+11. Always state all money amounts, balances, pack prices, and charges in Indian Rupees using "Rs." (for example, Rs. 850), never in dollars ($).
 """
-
 
 def build_system_prompt(today):
     """Put today's date into the instructions."""
